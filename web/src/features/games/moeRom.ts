@@ -1,13 +1,13 @@
-import { loadSiteConfig } from '@/lib/siteConfig'
+import { loadSiteConfig, useSiteConfig } from '@/lib/siteConfig'
 import { normalizeAssetCdnBase } from '@/lib/publicAssetCdn'
-import { accepts, extension, platforms, type Game } from './platforms'
+import { accepts, extension, gameCore, platforms, type Game } from './platforms'
 
 const repo = 'KonoLLo/MoeROM'
 const origin = 'https://raw.githubusercontent.com/' + repo + '/main/'
 const cdn = 'https://cdn.jsdelivr.net/gh/' + repo + '@main/'
 const api = 'https://api.github.com/repos/' + repo + '/contents/'
 const snapshot = new URL('./moeRom.snapshot.json', import.meta.url).href
-let customCdn = ''
+function configuredCdn() { return normalizeAssetCdnBase(useSiteConfig().value.rom_cdn_base) }
 let preferApiUntil = 0
 const chunkSize = 16 * 1024 * 1024
 
@@ -29,7 +29,7 @@ function valid(r: Resource) {
 }
 
 export function repositoryUrls(path: string) {
-  return [...new Set([customCdn, cdn, origin].filter(Boolean))].map(base => base + path)
+  return [...new Set([configuredCdn(), cdn, origin].filter(Boolean))].map(base => base + path)
 }
 
 async function request(url: string, signal: AbortSignal, timeout: number, size?: number, report?: (bytes:number) => void) {
@@ -75,7 +75,7 @@ async function request(url: string, signal: AbortSignal, timeout: number, size?:
 }
 
 export async function fetchLibrary(signal: AbortSignal): Promise<Game[]> {
-  customCdn = normalizeAssetCdnBase((await loadSiteConfig()).rom_cdn_base)
+  await loadSiteConfig()
   for (const url of [...repositoryUrls('catalog.json'), snapshot]) {
     try {
       return parseCatalog(await request(url, signal, url===snapshot ? 15000 : 3000))
@@ -98,9 +98,7 @@ function parseCatalog(bytes: ArrayBuffer): Game[] {
     }
     const { title, edition, desc, cover, path, chunks, size, aliases } = entry
     const bios = system.id === 'arcade' && edition.startsWith('Neo Geo') ? catalog.bios : undefined
-    // 这两套旧版街机包与默认的 FBNeo 所需文件不一致。
-    const core = path === 'arcade/1941.zip' ? 'mame'
-      : path === 'arcade/dino.zip' ? 'fbalpha2012_cps1' : system.core
+    const core = gameCore(system, file)
     return { system, core, file, path, title, edition, desc, cover, remote:{ size, chunks, bios, aliases } }
   })
 }
@@ -111,6 +109,7 @@ async function fetchChunk(hash: string, size: number, signal: AbortSignal, repor
   const backup = api + path + '?ref=main'
   // 自定义仓库优先，失败时保留 GitHub 备用线路。
   const urls = Date.now() < preferApiUntil ? [backup, raw, backup] : [raw, backup, raw]
+  const customCdn = configuredCdn()
   if (customCdn && customCdn !== origin) urls.unshift(customCdn + path)
   for (const url of urls) {
     try {
